@@ -593,7 +593,7 @@ def app_game_data(app, version):
     return Path(app) / f'Contents/Helpers/GameData-{version}.bundle' if app else None
 
 
-def adopt_game_data(tree, app, version, folder, logs, *, index=None):
+def adopt_game_data(tree, app, version, folder, logs, *, index=None, expected_romfs=None):
     """The verified RomFS image of version taken from the app this build replaces (-o), instead of extracting it from the
     game file again: the app carries it in Contents/Helpers/GameData-<version>.bundle. Taken only when its size and SHA-256
     are the verified ones (expected-<version>.json), so folder ends with the image an extraction makes; it is indexed by
@@ -605,7 +605,7 @@ def adopt_game_data(tree, app, version, folder, logs, *, index=None):
     by import_dump.py from the dump folder's listing."""
     bundle = app_game_data(app, version)
     image = bundle / 'Contents/Resources/romfs.bin' if bundle else None
-    want = VERSIONS[version]['romfs']
+    want = expected_romfs or VERSIONS[version]['romfs']
     try:
         if image is None or not image.is_file() or image.stat().st_size != want['size']:
             return False
@@ -2399,13 +2399,14 @@ def default_work(out, game):
     return base / WORK_FOLDERS / game, f'{WORK_FOLDERS}/{game} beside the folder of the app'
 
 
-def recorded_work_folder(app, name):
+def recorded_work_folder(app, name, volumes=Path('/Volumes'), mounted=os.path.ismount):
     """The work folder of an update run without --work, and why: the one the app records (record_update_source), so the
     update reuses the files of the build that made the app. Only an app that records none (built before 31 October 2026)
     falls back to <name> next to the app. A recorded folder that was deleted is made again where it was: an app that
-    carries its game data needs none of its old files, and one that does says so later (game_data). A recorded folder
-    whose parent is gone too (a disk not connected, a volume deleted) is an error naming both ways out, never a new
-    folder next to the app. 2026-11-11: the fallback was the only default, and an update of an app built with --work
+    carries its game data needs none of its old files, and one that does says so later (game_data); so is one deleted
+    together with the folder it was in, while its disk is connected. A recorded folder on a volume that is not mounted
+    (a disk not connected, a volume deleted) is an error naming both ways out, never a new folder next to the app and
+    never a folder made under the volume's name on the system disk. 2026-11-11: the fallback was the only default, and an update of an app built with --work
     made a second 2.2 GB work folder in the folder that holds the apps, which the updated app then recorded."""
     app = Path(app)
     try:
@@ -2418,9 +2419,18 @@ def recorded_work_folder(app, name):
             return Path(recorded).resolve(), 'recorded by the app'
         if Path(recorded).parent.is_dir():
             return Path(recorded), 'recorded by the app; it was deleted, so it is made again there'
-        raise BuildError(f'the work folder {app.name} records, {recorded}, cannot be found, nor the folder it was in (a disk '
-                         f'that is not connected, or a folder moved or deleted): connect that disk and run the same command '
-                         f'again, or pass --work <a folder of your choice> (docs/install.md, Folders); the app then records it')
+        # The folder it was in is gone too. On a disk that is connected that is only a larger deletion, and the folder is
+        # made again where it was (2026-11-25: /Volumes/mac-win/app/build/oot, deleted with build/ while the disk stayed
+        # connected, was taken for a disk that is not connected and the Launcher could not update the game). Only a
+        # path on a volume that is not mounted is the error: making it would put a folder on the system disk under the
+        # volume's name.
+        parts = Path(recorded).parts[:len(Path(volumes).parts) + 1]
+        volume = Path(*parts) if len(parts) > len(Path(volumes).parts) and Path(*parts[:-1]) == Path(volumes) else None
+        if volume is None or mounted(volume):
+            return Path(recorded), 'recorded by the app; it and the folder it was in were deleted, so it is made again there'
+        raise BuildError(f'the work folder {app.name} records, {recorded}, cannot be found, nor the folder it was in: it is on '
+                         f'{volume}, a disk that is not connected: connect that disk and run the same command again, or pass '
+                         f'--work <a folder of your choice> (docs/install.md, Folders); the app then records it')
     return fallback, f'the app records no work folder; using {name} next to the app'
 
 
@@ -2965,9 +2975,9 @@ def record_ns2_device_build(tree, out, g, args):
                   build_app_sha256=sha256(Path(__file__)),
                   source_sha256={str(p.relative_to(tree)): sha256(p) for p in sorted(sources) if p.is_file()},
                   output_sha256={str(p): sha256(p) for p in sorted(set(outputs))})
-    icon_spec = g['folder'] / 'assets/app-icon.json'
-    if icon_spec.is_file():
-        record['app_icon'] = dict(source=json.loads(icon_spec.read_text()), source_spec_sha256=sha256(icon_spec),
+    icon_spec = g['folder'] / 'assets/app-icon-original.json'
+    if icon_spec.is_file() and (tree / 'build/AppIcon.icns').is_file():
+        record['app_icon'] = dict(original=json.loads(icon_spec.read_text()), source_spec_sha256=sha256(icon_spec),
                                   icns_sha256=sha256(tree / 'build/AppIcon.icns'))
     out.with_name(out.stem + '-build-record.json').write_text(json.dumps(record, indent=2) + '\n')
 
@@ -3003,11 +3013,15 @@ def main_ns2(args, dump):
     if args.platform == 'visionos':
         raise BuildError('Switch 2 games currently support macOS and iOS')
     device_app = args.platform == 'ios'
-    if args.update or args.dlc or args.mod:
-        raise BuildError('a Switch 2 dump folder holds its update itself: leave out --update, --dlc and --mod')
+    if args.update or args.dlc:
+        raise BuildError('a Switch 2 dump folder holds its update itself: leave out --update and --dlc')
     title = ns2_source_title(dump)
     if title == '0400486024DEC000':
-        return build_oot(args, dump)
+        return build_oot(args, dump)        # --mod: Ocarina of Time merges a mod's code patches (games/oot/build.py)
+    if args.mod:
+        raise BuildError('--mod (code patches) is for Tears of the Kingdom and Ocarina of Time; leave it out for this game')
+    if title == '04007EF01F8AE000':
+        return build_fefw(args, dump)
     g = NS2.get(title or '')
     if not g:
         raise BuildError(f'{dump}: not a supported Switch 2 dump (title {title or "unknown"}); supported: '
@@ -3034,11 +3048,16 @@ def main_ns2(args, dump):
         for size in ('2560x1440', '3840x2160'):
             run([py, 'scripts/make_output_res_overlay.py', size, '--version', v],
                 logs / f'output_res_overlay-{v}-{size}.log', cwd=tree, env=env)
-    icon_spec = g['folder'] / 'assets/app-icon.json'
+    # a Switch 2 dump has no Control data: an original icon, the game's name on its colours, never Nintendo's image (user
+    # 2026-12-01: "开源部分 不要有侵权资源", "生成原创图标")
+    icon_spec = g['folder'] / 'assets/app-icon-original.json'
     if icon_spec.is_file():
         # the work tree's Python: extract_app_icon imports extract_exefs, which needs cryptography (only in the venv)
-        run([tree / '.venv/bin/python', 'scripts/extract_app_icon.py', '--source-spec', icon_spec, '--output', 'build/AppIcon.icns'],
-            logs / 'app_icon.log', cwd=tree, env=env)
+        try:   # optional, as the icon from control data: an icon that cannot be drawn only costs the icon
+            run([tree / '.venv/bin/python', 'scripts/extract_app_icon.py', '--original', icon_spec, '--output', 'build/AppIcon.icns'],
+                logs / 'app_icon.log', cwd=tree, env=env)
+        except BuildError as e:
+            say(f'   no app icon, the app gets the default one ({str(e).splitlines()[0]})')
     say('2/4 data and 4/4 binary: building the game binary, its tables and the launcher')
     step_binary(tree, None, None, {**env, 'SHADER_LIST': f'../{g["folder"].name}/assets/shader_list.tsv'}, logs, version=v)
     step_shaders_ns2(tree, g, logs)
@@ -3428,24 +3447,34 @@ def parse_args(argv):
     return ap.parse_args(argv)
 
 
-def build_oot(args, source):
-    # OOT carries its own runtime, GPU backend, rewriter and build inputs.
+def _build_standalone_ns2(args, source, version, executable, depth_mode):
     codec_libraries(args.platform)   # its Makefile links opus, libvpx and dav1d; an iOS build's build_deps.py runs cmake
     import importlib.util
-    spec = importlib.util.spec_from_file_location('oot_build', REPO / 'games/oot/build.py')
+    folder = REPO / f'games/{version}'
+    spec = importlib.util.spec_from_file_location(f'{version}_build', folder / 'build.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     try:
         out, tree, expected, shader_chain = module.build(args, source)
     except ValueError as e:   # the port's checks say what stopped it; the player reads it on the ERROR line (#2070)
         raise BuildError(str(e)) from e
-    record_ns2_device_build(tree, out, dict(version='oot', expected=expected, folder=REPO / 'games/oot',
-                           executable='OcarinaOfTime', depth_mode='runtime-device-state',
+    record_ns2_device_build(tree, out, dict(version=version, expected=expected, folder=folder,
+                           executable=executable, depth_mode=depth_mode,
                            shader_chain=shader_chain), args)
 
 
+def build_oot(args, source):
+    # OOT carries its own runtime, GPU backend, rewriter and build inputs.
+    return _build_standalone_ns2(args, source, 'oot', 'OcarinaOfTime', 'runtime-device-state')
+
+
+def build_fefw(args, source):
+    # Fire Emblem: Fortune's Weave carries its own runtime, GPU backend, rewriter and build inputs.
+    return _build_standalone_ns2(args, source, 'fefw', 'FortunesWeave', 'zero')
+
+
 def check_nup(source):
-    """The game of a .nup, from its package table (#2333); only Ocarina of Time 2.0.0 and Bananza 3.2.0 are built from one."""
+    """The game of a .nup, from its package table (#2333); Ocarina of Time 2.0.0, Bananza 3.2.0 and Fortune's Weave 1.1.1 are built from one."""
     from tools import nup_title
     try:
         title, versions = nup_title.read(source)
@@ -3454,8 +3483,9 @@ def check_nup(source):
     if not nup_title.builds(title, versions):
         have = ', '.join(nup_title.version_name(v, title) for v in versions)
         raise BuildError(f'{source.name}: title {title} version {have}; only Ocarina of Time '
-                         f'{nup_title.version_name(nup_title.OOT_VERSION)} and Donkey Kong Bananza 3.2.0 '
-                         f'(v{nup_title.BANANZA_VERSION}) are built from a .nup')
+                         f'{nup_title.version_name(nup_title.OOT_VERSION)}, Donkey Kong Bananza 3.2.0 '
+                         f'(v{nup_title.BANANZA_VERSION}) and Fire Emblem: Fortune\'s Weave 1.1.1 '
+                         f'(v{nup_title.FEFW_VERSION}) are built from a .nup')
     return title
 
 
@@ -3465,7 +3495,11 @@ def main(argv):
         from tools import nup_title
         source = args.game.expanduser().resolve()
         title = check_nup(source)
-        return build_oot(args, source) if title == nup_title.OOT_TITLE else main_ns2(args, source)
+        if title == nup_title.OOT_TITLE:
+            return build_oot(args, source)
+        if title == nup_title.FEFW_TITLE:
+            return build_fefw(args, source)
+        return main_ns2(args, source)
     if args.game.expanduser().is_dir():   # a Switch 2 dump folder
         return main_ns2(args, args.game.expanduser().resolve())
     if not args.keys:

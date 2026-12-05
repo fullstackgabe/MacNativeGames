@@ -4,7 +4,8 @@
 
 Every download a build script can make must be in the store (offline_pack's lists, read from the code that downloads),
 or be listed below with why a player's build never makes it. The proof that nothing is downloaded is offline_pack.py
-check under storage_guard.py run --offline (the release runs it); these tests keep the lists honest without a network."""
+check, which denies the network itself (tests/test_offline_check_network.py; the release runs it; until 2026-11-25 it ran
+under the retired storage guard's --offline); these tests keep the lists honest without a network."""
 import ast
 import json
 import os
@@ -23,8 +24,12 @@ sys.path.insert(0, str(REPO))
 from tools.deps import core, offline, offline_pack  # noqa: E402
 
 # The games the Launcher builds (tools/builder_jobs/repo.py GAMES) and the folder holding each one's build code
-GAME_FOLDERS = {'totk': 'totk', 'botw': 'totk', 'dkb': 'dkb', 'pkp': 'pokopia', 'oot': 'oot', 'dread': 'dread',
-                'tmnt': 'tmnt', 'acnh': 'acnh', 'eow': 'eow', 'odyssey': 'odyssey'}
+GAME_FOLDERS = {'totk': 'totk', 'botw': 'totk', 'dkb': 'dkb', 'pkp': 'pokopia', 'oot': 'oot', 'fefw': 'fefw',
+                'dread': 'dread', 'tmnt': 'tmnt', 'acnh': 'acnh', 'eow': 'eow', 'odyssey': 'odyssey',
+                'xc3': 'xc3', 'kirby': 'kirby', 'mvdk': 'mvdk', 'wonder': 'wonder',   # the four since 2026-12-01
+                'ssbu': 'ssbu', 'ot0': 'ot0', 'ori': 'ori',   # and three more the same day (user: "第一档 加入")
+                'pokesv': 'pokesv', 'pla': 'pla', 'unicorn': 'unicorn', 'by3': 'by3', 'alc': 'alc', 'lm3': 'lm3',
+                'p5r': 'p5r'}   # the third batch (2026-12-01); p5r's build also runs games/pla's and games/eow's scripts
 HOSTS = re.compile(r'https?://(github\.com|raw\.githubusercontent\.com|[a-z0-9-]+\.googlesource\.com|pypi\.org|'
                    r'files\.pythonhosted\.org|api\.nuget\.org|[a-z0-9.-]*nintendo\.(net|com)|downloads\.[a-z.]+|builds\.dotnet)')
 # Download addresses in build code that a player's build never fetches, and why
@@ -37,7 +42,6 @@ NOT_FETCHED = {
     'games/oot/tools/build_proof_tools.py': 'build_shader_service.py, a development tool',
 }
 NOT_FETCHED_PINS = {
-    'DEPTH_MODEL_LICENSE': 'the Launcher itself carries the depth model (MNG-Launcher make_app.py)',
     'PYTHON_ENVIRONMENTS': 'tools/ui_pack, a development tool, not a game build',
 }
 # a command that runs the .NET SDK (['dotnet', 'build', …], [dotnet, 'restore', …], "$DOTNET" publish) or asks tools/deps
@@ -53,6 +57,13 @@ SDK_NOT_IN_A_BUILD = {
     'games/oot/tools/totk_xlate/publish_native.sh': 'rebuilds the prebuilt translator the repository holds (a development tool)',
     'games/oot/tools/totk_xlate/publish_ios_lib.sh': 'rebuilds the prebuilt iOS translator library (a development tool)',
     'games/oot/tools/build_shader_service.py': 'rebuilds the prebuilt translator (a development tool, NOT_FETCHED)',
+    'games/fefw/tools/fefw_xlate/publish_native.sh': 'rebuilds the prebuilt translator the repository holds (a development tool)',
+    'games/xc3/tools/totk_xlate/publish_native.sh': 'rebuilds the prebuilt translator the repository holds (a development tool)',
+    'games/ssbu/tools/totk_xlate/publish_native.sh': 'rebuilds the prebuilt translator the repository holds (a development tool)',
+    'games/ot0/tools/totk_xlate/publish_native.sh': 'rebuilds the prebuilt translator the repository holds (a development tool)',
+    'games/ori/tools/totk_xlate/publish_native.sh': 'rebuilds the prebuilt translator the repository holds (a development tool)',
+    'games/pokesv/tools/psv_xlate/publish_native.sh': 'rebuilds the prebuilt translator the repository holds (a development tool)',
+    'games/lm3/tools/totk_xlate/publish_native.sh': 'rebuilds the prebuilt translator the repository holds (a development tool)',
 }
 
 
@@ -63,7 +74,7 @@ def build_code():
         for p in (REPO / 'games' / folder).rglob('*'):
             parts = set(p.relative_to(REPO / 'games' / folder).parts)
             if p.is_file() and (p.suffix in ('.py', '.sh') or p.name == 'Makefile') and not (
-                    {'ios', 'tests', 'third_party', 'runtime', 'analysis', '__pycache__'} & parts):
+                    {'ios', 'tests', 'third_party', 'runtime', 'analysis', '__pycache__', '.venv'} & parts):
                 files.append(p)
     return files
 
@@ -97,7 +108,6 @@ class EveryDownloadIsCarried(unittest.TestCase):
         files = {url for url, _ in offline_pack.files_wanted().values()}
         from tools.deps import pins
         skipped = {v[1] if isinstance(v, tuple) and len(v) == 2 else None for v in ()}
-        skipped |= {pins.DEPTH_MODEL_LICENSE[0]}
         skipped |= {url for env in pins.PYTHON_ENVIRONMENTS.values() for _, url, _ in env}
         skipped |= {pins.SOURCES[n][1] for n in offline.NOT_CARRIED if n in pins.SOURCES}
         skipped |= {pins.SOURCES[n][1] for n in offline_pack.built_names()}   # carried made (built/), not as sources
@@ -200,12 +210,21 @@ class Environment(unittest.TestCase):
     def test_pip_and_git_point_at_the_store(self):
         env = offline.environment(self.store, {'PATH': '/usr/bin'})
         self.assertEqual(env['PIP_NO_INDEX'], '1')
-        self.assertEqual(env['PIP_FIND_LINKS'], str(self.store / 'wheels'))
+        self.assertEqual(env['PIP_FIND_LINKS'], (self.store / 'wheels').resolve().as_uri())
         self.assertEqual(env['GIT_CONFIG_COUNT'], '1')
         self.assertEqual(env['GIT_CONFIG_KEY_0'], f'url.{self.store / "git/a-b.git"}.insteadOf')
         self.assertEqual(env['GIT_CONFIG_VALUE_0'], 'https://github.com/a/b.git')
         self.assertNotIn('RestoreSources', env)   # nothing is restored: no SDK, the programs come built
         self.assertEqual(env['MNG_OFFLINE_STORE'], str(self.store))
+
+    def test_a_store_path_with_a_space_is_one_pip_location(self):
+        # pip splits PIP_FIND_LINKS at spaces: "…/Application Support/…/wheels" as a path was two locations, both ignored
+        store = self.store / 'Application Support' / 'offline'
+        store.mkdir(parents=True)
+        shutil.copy(self.store / 'manifest.json', store)
+        links = offline.environment(store, {})['PIP_FIND_LINKS']
+        self.assertEqual(links.split(), [links])
+        self.assertTrue(links.startswith('file:///') and links.endswith('Application%20Support/offline/wheels'), links)
 
     def test_no_store_named_changes_nothing(self):
         with mock.patch.dict(os.environ, {}, clear=False):
@@ -314,11 +333,13 @@ class LaunchersOwnDownloads(unittest.TestCase):
         self.assertIn("'--connect-timeout', '15'", source)
         self.assertIn("'--speed-time', '30'", source)
 
-    def test_the_app_icons_come_from_the_store(self):
+    def test_the_app_icons_need_no_download(self):
+        # a Switch 2 dump's icon is drawn on this Mac (extract_app_icon.py --original), never fetched (user 2026-12-01:
+        # "生成原创图标"; until then Nintendo's store image, in the store: tests/test_no_game_art.py)
         for script in ('games/totk/scripts/extract_app_icon.py', 'games/oot/scripts/extract_app_icon.py'):
             text = (REPO / script).read_text()
-            self.assertIn("os.environ.get('MNG_OFFLINE_STORE')", text, script)
-            self.assertIn("Path(store, 'files', source['sha256'])", text, script)
+            self.assertIn("'/usr/bin/osascript', '-l', 'JavaScript'", text, script)
+            self.assertNotIn('MNG_OFFLINE_STORE', text, script)
 
 
 class BuiltDependencies(unittest.TestCase):

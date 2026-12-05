@@ -1,0 +1,25 @@
+{
+  "version": "1.2.1",
+  "items": [
+    {
+      "zh": "新增游戏：火焰纹章：万缕千丝",
+      "en": "A new game: Fire Emblem: Fortune's Weave"
+    },
+    {
+      "zh": "时之笛：修好地面上一条条交叉的条纹",
+      "en": "Ocarina of Time: no more crossed streaks on the ground"
+    },
+    {
+      "zh": "王国之泪 / 旷野之息 / 时之笛 / 大金刚 / Pokopia（Mac）：不锁帧时最高帧率从 144 提到 165。",
+      "en": "Tears of the Kingdom / Breath of the Wild / Ocarina of Time / Donkey Kong Bananza / Pokémon Pokopia (Mac): the uncapped frame rate goes up to 165 instead of 144."
+    },
+    {
+      "zh": "存档同步：换了一个新的同步文件夹后，存档又能正常上传了。",
+      "en": "Save sync: after you choose another sync folder, saves upload to it again."
+    },
+    {
+      "zh": "收进玩家贡献的新着色器，减少游玩时的卡顿。",
+      "en": "New shaders contributed by players, for fewer stutters in play."
+    }
+  ]
+}
