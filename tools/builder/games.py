@@ -267,8 +267,8 @@ LM3 = GameSpec(
     app_name="Luigi's Mansion 3",
     bundle_id='org.macnativegames.lm3',
     data_folder='LM3',
-    assets_dir='games/lm3/assets',   # it has none: its one pin is main's SHA-256 (scripts/prepare_runtime.py MAIN_120)
-    versions=(VersionSpec('v120', '1.2.0', ''),),
+    assets_dir='games/lm3/assets',   # it has none: its pins are main's SHA-256s (scripts/prepare_runtime.py MAIN)
+    versions=(VersionSpec('v120', '1.2.0', ''), VersionSpec('v140', '1.4.0', '')),   # 1.4.0: PR #2353
 )
 P5R = GameSpec(
     id='p5r',
@@ -282,8 +282,8 @@ P5R = GameSpec(
 )
 
 # The games MNG Launcher's game pages serve, and which pages each has (tools/builder_jobs/tabs.py TABS; the window shows
-# these only: launcher/ Model.swift gamePages). Ocarina of Time (user 2026-11-13): Controls, Storage and Saves;
-# its Settings and Mods are not written for it yet.
+# these only: launcher/ Model.swift gamePages). Ocarina of Time (user 2026-11-13): Controls, Storage and Saves; Mods
+# since 2026-12-04 (d70cf8f2); its Settings are not written for it yet.
 PAGE_GAMES = {**GAMES, OOT.id: OOT, FEFW.id: FEFW, ACNH.id: ACNH, EOW.id: EOW, ODYSSEY.id: ODYSSEY, XC3.id: XC3, MVDK.id: MVDK,
               WONDER.id: WONDER, SSBU.id: SSBU, OT0.id: OT0, ORI.id: ORI,
               POKESV.id: POKESV, PLA.id: PLA, BY3.id: BY3, ALC.id: ALC, LM3.id: LM3, P5R.id: P5R}
@@ -306,5 +306,5 @@ PAGES = {'totk': ('settings', 'mods', 'controls', 'storage', 'saves'),
          'pla': ('saves',),
          'by3': ('saves',),
          'alc': ('storage', 'saves'),
-         'lm3': ('storage', 'saves'),
+         'lm3': ('controls', 'storage', 'saves'),   # key bindings since PR #2353 (runtime/keyboard_map.h)
          'p5r': ('storage', 'saves')}
